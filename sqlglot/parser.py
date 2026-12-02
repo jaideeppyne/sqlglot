@@ -6887,8 +6887,7 @@ class Parser:
                 collate.set("expression", ident if ident.quoted else exp.var(ident.name))
 
     def _parse_factor(self, parse_mod: bool = True) -> exp.Expr | None:
-        parse_method = self._parse_factor_operand
-        this = self._parse_at_time_zone(parse_method())
+        this = self._parse_factor_operand()
 
         while self._match_set(self.FACTOR, advance=False):
             if not parse_mod and self._curr.token_type == TokenType.MOD:
@@ -6897,7 +6896,7 @@ class Parser:
             self._advance()
             klass = self.FACTOR[self._prev.token_type]
             comments = self._prev_comments
-            expression = parse_method()
+            expression = self._parse_factor_operand()
 
             if not expression and klass is exp.IntDiv and self._prev.text.isalpha():
                 self._retreat(self._index - 1)
@@ -6914,14 +6913,21 @@ class Parser:
         return this
 
     def _parse_factor_operand(self) -> exp.Expr | None:
-        return self._parse_exponent() if self.EXPONENT else self._parse_unary()
+        # AT TIME ZONE binds tighter than * / % and + / -. Dialects without an exponent
+        # tier (ClickHouse) attach it here; the others attach it inside _parse_exponent.
+        if self.EXPONENT:
+            return self._parse_exponent()
+        return self._parse_at_time_zone(self._parse_unary())
 
     def _parse_exponent(self) -> exp.Expr | None:
-        this = self._parse_unary()
+        # Postgres and DuckDB rank AT TIME ZONE above ^ / ** (Postgres gram.y %prec AT).
+        this = self._parse_at_time_zone(self._parse_unary())
         while self._match_set(self.EXPONENT):
             comments = self._prev_comments
             this = self.expression(
-                self.EXPONENT[self._prev.token_type](this=this, expression=self._parse_unary()),
+                self.EXPONENT[self._prev.token_type](
+                    this=this, expression=self._parse_at_time_zone(self._parse_unary())
+                ),
                 comments=comments,
             )
         return this

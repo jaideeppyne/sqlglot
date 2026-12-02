@@ -14,6 +14,20 @@ from sqlglot.errors import ErrorLevel, ParseError, UnsupportedError
 class TestClickhouse(Validator):
     dialect = "clickhouse"
 
+    def test_at_time_zone_precedence(self):
+        # AT TIME ZONE (precedence 13) binds tighter than * / % (12) and + / - (11).
+        # https://clickhouse.com/docs/sql-reference/operators
+        for sql, op in (
+            ("SELECT a * ts AT TIME ZONE 'tz'", exp.Mul),
+            ("SELECT a / ts AT TIME ZONE 'tz'", exp.Div),
+            ("SELECT ts + i AT TIME ZONE 'tz'", exp.Add),
+        ):
+            expr = self.validate_identity(sql)
+            expr.selects[0].assert_is(op).expression.assert_is(exp.AtTimeZone)
+
+        expr = self.validate_identity("SELECT (a * ts) AT TIME ZONE 'tz'")
+        expr.selects[0].assert_is(exp.AtTimeZone).this.assert_is(exp.Paren)
+
     def test_xor_missing_arguments(self):
         for sql in ("SELECT xor()", "SELECT xor(;)", "SELECT xor(,)", "SELECT xor(0, xor())"):
             for error_level in (ErrorLevel.RAISE, ErrorLevel.IMMEDIATE):

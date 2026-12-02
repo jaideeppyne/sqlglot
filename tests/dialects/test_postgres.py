@@ -284,6 +284,37 @@ class TestPostgres(Validator):
             "SELECT 2 * SQRT(16 + 9) < 11, (SQRT(16)) + 9, SQRT(16) || 'x'",
         )
 
+    def test_at_time_zone_precedence(self):
+        # AT TIME ZONE outranks ^ and * / (PostgreSQL gram.y, %left AT above ^ and *).
+        expr = self.validate_identity(
+            "SELECT a ^ b AT TIME ZONE 'z'", "SELECT POWER(a, b AT TIME ZONE 'z')"
+        )
+        expr.selects[0].assert_is(exp.Pow).expression.assert_is(exp.AtTimeZone)
+
+        expr = self.validate_identity(
+            "SELECT a AT TIME ZONE 'z' ^ b", "SELECT POWER(a AT TIME ZONE 'z', b)"
+        )
+        expr.selects[0].assert_is(exp.Pow).this.assert_is(exp.AtTimeZone)
+
+        for sql, op in (
+            ("SELECT a * b AT TIME ZONE 'z'", exp.Mul),
+            ("SELECT a / b AT TIME ZONE 'z'", exp.Div),
+            ("SELECT a % b AT TIME ZONE 'z'", exp.Mod),
+        ):
+            expr = self.validate_identity(sql)
+            expr.selects[0].assert_is(op).expression.assert_is(exp.AtTimeZone)
+
+        expr = self.validate_identity("SELECT ts AT TIME ZONE 'z' * a")
+        expr.selects[0].assert_is(exp.Mul).this.assert_is(exp.AtTimeZone)
+
+        expr = self.validate_identity("SELECT (a * b) AT TIME ZONE 'z'")
+        expr.selects[0].assert_is(exp.AtTimeZone).this.assert_is(exp.Paren)
+
+        expr = self.validate_identity(
+            "SELECT (a ^ b) AT TIME ZONE 'z'", "SELECT (POWER(a, b)) AT TIME ZONE 'z'"
+        )
+        expr.selects[0].assert_is(exp.AtTimeZone)
+
     def test_is_precedence(self):
         for predicate in (
             "NULL IN (0)",

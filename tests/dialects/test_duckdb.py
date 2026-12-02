@@ -10,6 +10,18 @@ from tests.dialects.test_dialect import Validator
 class TestDuckDB(Validator):
     dialect = "duckdb"
 
+    def test_at_time_zone_precedence(self):
+        # DuckDB ranks AT TIME ZONE above ^, **, and *.
+        for sql in (
+            "SELECT a ^ b AT TIME ZONE 'z'",
+            "SELECT a ** b AT TIME ZONE 'z'",
+        ):
+            expr = self.validate_identity(sql, "SELECT POWER(a, b AT TIME ZONE 'z')")
+            expr.selects[0].assert_is(exp.Pow).expression.assert_is(exp.AtTimeZone)
+
+        expr = self.validate_identity("SELECT a * b AT TIME ZONE 'z'")
+        expr.selects[0].assert_is(exp.Mul).expression.assert_is(exp.AtTimeZone)
+
     def test_order_by_all(self):
         self.validate_identity("SELECT ARRAY_AGG(x ORDER BY ALL) FROM t")
         self.validate_all(
